@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/log-pattern-cluster/">
+    <Project Path="src/log-pattern-cluster/LogPatternCluster.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/log-pattern-cluster.Tests/">
+    <Project Path="tests/log-pattern-cluster.Tests/LogPatternCluster.Tests.csproj" />
+  </Folder>
+</Solution>
