@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Vladyslav Zaiets. Licensed under the MIT License.
 
+using System.Diagnostics;
+
 namespace LogPatternCluster.Tests;
 
 public class MaskerTests
@@ -13,9 +15,14 @@ public class MaskerTests
     [InlineData("id 3f2504e0-4f89-11d3-9a0c-0305e82c3301 ok", "id <GUID> ok")]
     [InlineData("from 192.168.1.20:8080 ok", "from <IP> ok")]
     [InlineData("from fe80::1ff:fe23:4567:890a ok", "from <IP> ok")]
+    [InlineData("from 2001:db8::1 ok", "from <IP> ok")]
+    [InlineData("from ::1 ok", "from <IP> ok")]
+    [InlineData("from 1.2.3.4 ok", "from <IP> ok")]
     [InlineData("addr 0xDEADbeef ok", "addr <HEX> ok")]
     [InlineData("commit 9fceb02d0ae598e95dc970b74767f19372d61af8", "commit <HEX>")]
     [InlineData("took 12.5 s and -3 retries", "took <NUM> s and <NUM> retries")]
+    [InlineData("waited 200ms and 5s", "waited <NUM>ms and <NUM>s")]
+    [InlineData("sent 1.5MB.", "sent <NUM>MB.")]
     public void Mask_ReplacesKnownVariables(string input, string expected)
     {
         Assert.Equal(expected, _masker.Mask(input));
@@ -25,9 +32,43 @@ public class MaskerTests
     [InlineData("user42 logged in")]
     [InlineData("deadbeef is a word")]
     [InlineData("version v1.2.3")]
+    [InlineData("version 1.2.3.4 installed")]
+    [InlineData("Version=1.2.3.4 installed")]
+    [InlineData("rev 10.0.0.1.5 built")]
+    [InlineData("a:b:: ok")]
+    [InlineData("dead::beef ok")]
+    [InlineData("std::vector<int> items")]
+    [InlineData("Foo::Bar() called")]
+    [InlineData("item5ms and xs2")]
     public void Mask_LeavesIdentifiersAndWordsAlone(string input)
     {
         Assert.Equal(input, _masker.Mask(input));
+    }
+
+    [Fact]
+    public void Mask_BareClockTimeIsNotATimestamp()
+    {
+        Assert.Equal("elapsed <NUM>:<NUM>:<NUM> done", _masker.Mask("elapsed 00:00:05 done"));
+    }
+
+    [Fact]
+    public void Mask_100kSyntheticLines_CompletesWithinBound()
+    {
+        var lines = SyntheticCorpus.Login(25_000)
+            .Concat(SyntheticCorpus.Requests(25_000))
+            .Concat(SyntheticCorpus.CacheMiss(25_000))
+            .Concat(SyntheticCorpus.Errors(25_000))
+            .ToList();
+
+        var stopwatch = Stopwatch.StartNew();
+        foreach (var line in lines)
+        {
+            _masker.Mask(line);
+        }
+
+        stopwatch.Stop();
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(10),
+            $"Masking {lines.Count} lines took {stopwatch.Elapsed}, expected under 10 s.");
     }
 
     [Fact]

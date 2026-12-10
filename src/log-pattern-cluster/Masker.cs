@@ -61,7 +61,7 @@ public sealed partial class Masker
                 return Hex;
             }
 
-            return Number;
+            return m.Groups["unit"].Success ? Number + m.Groups["unit"].Value : Number;
         });
 
         foreach (var (pattern, replacement) in _extra)
@@ -73,12 +73,19 @@ public sealed partial class Masker
     }
 
     // Order matters: earlier alternatives win, so timestamps and GUIDs are recognised before their digits are.
+    // Rules:
+    // - A bare HH:MM:SS is not a timestamp (it is indistinguishable from a duration); only dated forms are.
+    // - A dotted quad preceded by version/ver/rev/build, or followed by a fifth component, is not an IP.
+    // - A compressed IPv6 address ("::") must contain a digit, so "a:b::" and "std::" are not addresses.
+    // - A number may carry a glued time or size unit, which is kept after the placeholder ("<NUM>ms").
     [GeneratedRegex(
-        @"(?<ts>\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?|\b\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\b|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d{2}:\d{2}:\d{2}\b)"
+        @"(?<ts>\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d{2}:\d{2}:\d{2}\b)"
         + @"|(?<guid>\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b)"
-        + @"|(?<ip>\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{1,5})?\b|(?<![\w:])(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}(?![\w:])|(?<![\w:])(?:[0-9a-fA-F]{1,4}:){1,6}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?(?![\w:]))"
+        + @"|(?<ip>(?<![\w.])(?<!(?i:version|ver|rev|build)[\s:=]+)(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{1,5})?(?![\w]|\.\d)"
+        + @"|(?<![\w:])(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}(?![\w:])"
+        + @"|(?<![\w:])(?=[0-9a-fA-F:]*\d)(?:(?:[0-9a-fA-F]{1,4}:){1,6}|:):(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?(?![\w:]))"
         + @"|(?<hex>\b0[xX][0-9a-fA-F]+\b|\b(?=[0-9a-fA-F]*\d)(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{8,}\b)"
-        + @"|(?<num>(?<![\w.])[-+]?\d+(?:\.\d+)?(?![\w.]))",
+        + @"|(?<num>(?<![\w.])[-+]?\d+(?:\.\d+)?(?<unit>ns|us|ms|s|m|h|d|B|KB|MB|GB|TB)?(?!\w|\.\d))",
         RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex Combined();
 }
