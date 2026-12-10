@@ -99,6 +99,17 @@ public sealed class LogReader
             var lineStart = reader.Position;
             if (!reader.TryReadTo(out ReadOnlySequence<byte> line, (byte)'\n'))
             {
+                if (journal.SkipUntilNewline)
+                {
+                    // Still inside the discarded remainder of an overlong line.
+                    if (completed)
+                    {
+                        journal.SkipUntilNewline = false;
+                    }
+
+                    return buffer.End;
+                }
+
                 if (completed && reader.Remaining > 0)
                 {
                     var tail = buffer.Slice(reader.Position);
