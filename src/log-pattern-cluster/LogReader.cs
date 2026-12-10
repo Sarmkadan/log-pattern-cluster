@@ -1,0 +1,238 @@
+// Copyright (c) 2026 Vladyslav Zaiets. Licensed under the MIT License.
+
+using System.Buffers;
+using System.Buffers.Binary;
+using System.IO.Pipelines;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+
+namespace LogPatternCluster;
+
+/// <summary>
+/// Streams log messages out of a <see cref="Stream"/> through a <see cref="PipeReader"/>,
+/// so only the current buffer segment is held in memory regardless of file size.
+/// </summary>
+public sealed class LogReader
+{
+    private const string JournalMessageField = "MESSAGE";
+
+    private readonly LogFormat _format;
+    private readonly string[] _jsonPath;
+    private readonly int _maxLineBytes;
+
+    /// <summary>Creates a reader.</summary>
+    /// <param name="format">Input format.</param>
+    /// <param name="messageField">JSON field (dotted path allowed, e.g. <c>log.msg</c>) holding the message.</param>
+    /// <param name="maxLineBytes">Lines longer than this are truncated to keep memory bounded.</param>
+    public LogReader(LogFormat format = LogFormat.Plain, string messageField = "message", int maxLineBytes = 64 * 1024)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageField);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxLineBytes, 16);
+        _format = format;
+        _jsonPath = messageField.Split('.');
+        _maxLineBytes = maxLineBytes;
+    }
+
+    /// <summary>Number of JSON lines that could not be parsed or lacked the message field (they fall back to the raw line).</summary>
+    public long MalformedRecords { get; private set; }
+
+    /// <summary>Reads all messages from <paramref name="stream"/>.</summary>
+    public async IAsyncEnumerable<string> ReadAsync(Stream stream, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        var pipe = PipeReader.Create(stream, new StreamPipeReaderOptions(bufferSize: 64 * 1024, leaveOpen: true));
+        var batch = new List<string>();
+        var journal = new JournalState();
+        try
+        {
+            while (true)
+            {
+                var result = await pipe.ReadAsync(cancellationToken).ConfigureAwait(false);
+                var buffer = result.Buffer;
+                var consumed = Parse(ref buffer, result.IsCompleted, batch, journal);
+                pipe.AdvanceTo(consumed, buffer.End);
+
+                foreach (var message in batch)
+                {
+                    yield return message;
+                }
+
+                batch.Clear();
+                if (result.IsCompleted)
+                {
+                    if (journal.Message is not null)
+                    {
+                        yield return journal.Message;
+                    }
+
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            await pipe.CompleteAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Reads all messages from a file path, or standard input when the path is <c>-</c>.</summary>
+    public async IAsyncEnumerable<string> ReadFileAsync(string path, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var stream = path == "-"
+            ? Console.OpenStandardInput()
+            : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using (stream.ConfigureAwait(false))
+        {
+            await foreach (var message in ReadAsync(stream, cancellationToken).ConfigureAwait(false))
+            {
+                yield return message;
+            }
+        }
+    }
+
+    private SequencePosition Parse(ref ReadOnlySequence<byte> buffer, bool completed, List<string> output, JournalState journal)
+    {
+        var reader = new SequenceReader<byte>(buffer);
+        while (true)
+        {
+            var lineStart = reader.Position;
+            if (!reader.TryReadTo(out ReadOnlySequence<byte> line, (byte)'\n'))
+            {
+                if (completed && reader.Remaining > 0)
+                {
+                    var tail = buffer.Slice(reader.Position);
+                    HandleLine(tail, output, journal);
+                    return buffer.End;
+                }
+
+                if (reader.Remaining > _maxLineBytes)
+                {
+                    // Overlong line without newline yet: emit the truncated prefix and skip to the next newline later.
+                    var prefix = buffer.Slice(reader.Position, _maxLineBytes);
+                    HandleLine(prefix, output, journal);
+                    journal.SkipUntilNewline = true;
+                    return buffer.End;
+                }
+
+                return lineStart;
+            }
+
+            if (journal.SkipUntilNewline)
+            {
+                journal.SkipUntilNewline = false;
+                continue;
+            }
+
+            if (_format == LogFormat.Journal && IsBinaryFieldHeader(line))
+            {
+                if (!reader.TryReadLittleEndian(out long size) || size < 0 || reader.Remaining < size + 1)
+                {
+                    if (completed)
+                    {
+                        return buffer.End;
+                    }
+
+                    return lineStart;
+                }
+
+                var name = Decode(line);
+                var data = buffer.Slice(reader.Position, size);
+                reader.Advance(size + 1);
+                if (name == JournalMessageField)
+                {
+                    journal.Message = Decode(Truncate(data));
+                }
+
+                continue;
+            }
+
+            HandleLine(Truncate(line), output, journal);
+        }
+    }
+
+    private ReadOnlySequence<byte> Truncate(ReadOnlySequence<byte> data) =>
+        data.Length > _maxLineBytes ? data.Slice(0, _maxLineBytes) : data;
+
+    private static bool IsBinaryFieldHeader(ReadOnlySequence<byte> line) =>
+        !line.IsEmpty && line.PositionOf((byte)'=') is null;
+
+    private void HandleLine(ReadOnlySequence<byte> line, List<string> output, JournalState journal)
+    {
+        if (!line.IsEmpty && line.Slice(line.Length - 1).FirstSpan[0] == (byte)'\r')
+        {
+            line = line.Slice(0, line.Length - 1);
+        }
+
+        switch (_format)
+        {
+            case LogFormat.Plain:
+                if (!line.IsEmpty)
+                {
+                    output.Add(Decode(line));
+                }
+
+                break;
+            case LogFormat.JsonLines:
+                if (!line.IsEmpty)
+                {
+                    output.Add(ExtractJsonMessage(line));
+                }
+
+                break;
+            case LogFormat.Journal:
+                if (line.IsEmpty)
+                {
+                    if (journal.Message is not null)
+                    {
+                        output.Add(journal.Message);
+                    }
+
+                    journal.Message = null;
+                    break;
+                }
+
+                var text = Decode(line);
+                if (text.StartsWith(JournalMessageField + "=", StringComparison.Ordinal))
+                {
+                    journal.Message = text[(JournalMessageField.Length + 1)..];
+                }
+
+                break;
+        }
+    }
+
+    private string ExtractJsonMessage(ReadOnlySequence<byte> line)
+    {
+        try
+        {
+            var reader = new Utf8JsonReader(line);
+            using var doc = JsonDocument.ParseValue(ref reader);
+            var element = doc.RootElement;
+            foreach (var part in _jsonPath)
+            {
+                if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(part, out element))
+                {
+                    MalformedRecords++;
+                    return Decode(line);
+                }
+            }
+
+            return element.ValueKind == JsonValueKind.String ? element.GetString() ?? string.Empty : element.GetRawText();
+        }
+        catch (JsonException)
+        {
+            MalformedRecords++;
+            return Decode(line);
+        }
+    }
+
+    private static string Decode(ReadOnlySequence<byte> bytes) => Encoding.UTF8.GetString(bytes);
+
+    private sealed class JournalState
+    {
+        public string? Message { get; set; }
+
+        public bool SkipUntilNewline { get; set; }
+    }
+}
