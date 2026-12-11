@@ -84,8 +84,48 @@ public static class SnapshotFile
         }
 
         using var stream = File.OpenRead(path);
-        return JsonSerializer.Deserialize<TemplateSnapshot>(stream, Json)
+        var snapshot = JsonSerializer.Deserialize<TemplateSnapshot>(stream, Json)
             ?? throw new InvalidDataException($"Snapshot '{path}' is empty.");
+        return Normalise(snapshot, path);
+    }
+
+    private static TemplateSnapshot Normalise(TemplateSnapshot snapshot, string path)
+    {
+        if (snapshot.Templates is null)
+        {
+            throw new InvalidDataException($"Snapshot '{path}' has no 'templates' array; is it a logclust snapshot?");
+        }
+
+        var templates = new List<Template>(snapshot.Templates.Count);
+        for (var index = 0; index < snapshot.Templates.Count; index++)
+        {
+            var template = snapshot.Templates[index];
+            if (template is null || string.IsNullOrEmpty(template.Pattern))
+            {
+                throw new InvalidDataException($"Snapshot '{path}': template #{index} has no pattern.");
+            }
+
+            if (template.Count < 0)
+            {
+                throw new InvalidDataException($"Snapshot '{path}': template #{index} has a negative 'count' ({template.Count}).");
+            }
+
+            var samples = template.Samples is null
+                ? new List<string>()
+                : template.Samples.Where(sample => sample is not null).ToList();
+            templates.Add(template with
+            {
+                Id = string.IsNullOrEmpty(template.Id) ? Template.IdFor(template.Pattern) : template.Id,
+                Samples = samples,
+            });
+        }
+
+        if (snapshot.TotalLines < 0)
+        {
+            throw new InvalidDataException($"Snapshot '{path}' has a negative 'totalLines' ({snapshot.TotalLines}).");
+        }
+
+        return snapshot with { Source = snapshot.Source ?? path, Templates = templates };
     }
 
     internal static (string Path, string? Run) Split(string location)
