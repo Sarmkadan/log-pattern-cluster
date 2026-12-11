@@ -20,7 +20,10 @@ public sealed class TemplateMiner
     /// <summary>Total lines processed so far.</summary>
     public long TotalLines => _tree.TotalLines;
 
-    /// <summary>Adds one raw message. Blank messages are ignored.</summary>
+    /// <summary>
+    /// Adds one raw message. Blank messages are ignored. Only the first non-blank line of a multi-line
+    /// message is clustered and kept as its sample, so stack traces do not split one error into many templates.
+    /// </summary>
     public void Add(string message)
     {
         ArgumentNullException.ThrowIfNull(message);
@@ -29,7 +32,34 @@ public sealed class TemplateMiner
             return;
         }
 
-        _tree.Add(_masker.Mask(message), message);
+        var head = FirstLine(message);
+        _tree.Add(_masker.Mask(head), head);
+    }
+
+    private static string FirstLine(string message)
+    {
+        if (message.AsSpan().IndexOfAny('\r', '\n') < 0)
+        {
+            return message;
+        }
+
+        var rest = message.AsSpan();
+        while (true)
+        {
+            var end = rest.IndexOfAny('\r', '\n');
+            var line = end < 0 ? rest : rest[..end];
+            if (!line.Trim().IsEmpty)
+            {
+                return line.TrimEnd().ToString();
+            }
+
+            if (end < 0)
+            {
+                return string.Empty;
+            }
+
+            rest = rest[(end + 1)..];
+        }
     }
 
     /// <summary>Consumes an asynchronous message stream.</summary>
