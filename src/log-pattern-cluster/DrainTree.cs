@@ -14,8 +14,6 @@ public sealed class DrainTree
     /// <summary>Wildcard token used for variable positions.</summary>
     public const string Wildcard = "<*>";
 
-    private static readonly char[] Separators = [' ', '\t'];
-
     private readonly DrainOptions _options;
     private readonly Node _root = new();
     private readonly List<Cluster> _clusters = [];
@@ -37,7 +35,7 @@ public sealed class DrainTree
     public string Add(string masked, string? raw = null)
     {
         ArgumentNullException.ThrowIfNull(masked);
-        var tokens = masked.Split(Separators, StringSplitOptions.RemoveEmptyEntries);
+        var tokens = Tokenize(masked);
         TotalLines++;
         var leaf = Descend(tokens);
         var cluster = FindBest(leaf.Clusters, tokens);
@@ -74,6 +72,35 @@ public sealed class DrainTree
             .OrderByDescending(t => t.Count)
             .ThenBy(t => t.Pattern, StringComparer.Ordinal)
             .ToList();
+    }
+
+    private string[] Tokenize(string text)
+    {
+        var tokens = new List<string>();
+        var start = -1;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (char.IsWhiteSpace(c) || _options.ExtraDelimiters.Contains(c))
+            {
+                if (start >= 0)
+                {
+                    tokens.Add(text[start..i]);
+                    start = -1;
+                }
+            }
+            else if (start < 0)
+            {
+                start = i;
+            }
+        }
+
+        if (start >= 0)
+        {
+            tokens.Add(text[start..]);
+        }
+
+        return tokens.ToArray();
     }
 
     private Node Descend(string[] tokens)

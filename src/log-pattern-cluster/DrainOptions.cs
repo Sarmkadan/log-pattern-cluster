@@ -17,6 +17,13 @@ public sealed record DrainOptions
     /// <summary>Raw sample lines kept per template.</summary>
     public int MaxSamples { get; init; } = 3;
 
+    /// <summary>
+    /// Extra characters that separate tokens, in addition to Unicode whitespace. Delimiter characters are
+    /// never part of a token, but templates still join tokens with a single space, so a delimiter does not
+    /// appear in a pattern. Empty by default; null is rejected by <see cref="Validate"/>.
+    /// </summary>
+    public string ExtraDelimiters { get; init; } = "";
+
     /// <summary>Throws when an option is out of range.</summary>
     public void Validate()
     {
@@ -39,5 +46,7 @@ public sealed record DrainOptions
         {
             throw new ArgumentOutOfRangeException(nameof(MaxSamples), MaxSamples, "MaxSamples must not be negative.");
         }
+
+        ArgumentNullException.ThrowIfNull(ExtraDelimiters, nameof(ExtraDelimiters));
     }
 }

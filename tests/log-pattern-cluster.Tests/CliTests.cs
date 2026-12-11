@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Vladyslav Zaiets. Licensed under the MIT License.
 
+using System.Text.Json;
+
 namespace LogPatternCluster.Tests;
 
 public sealed class CliTests : IDisposable
@@ -56,6 +58,18 @@ public sealed class CliTests : IDisposable
         Assert.Equal(0, code);
         Assert.Contains("NEW (1)", output, StringComparison.Ordinal);
         Assert.Contains("VANISHED (1)", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Mine_DelimitersOptionSplitsKeyValueTokens()
+    {
+        var log = WriteLog("kv.log", ["user=alice login", "user=bob login", "user=carol login"]);
+        var output = Path.Combine(_dir, "kv.json");
+        var (code, _, _) = await Run("mine", log, "-o", output, "--depth", "3", "--delimiters", "=");
+
+        Assert.Equal(0, code);
+        using var json = JsonDocument.Parse(File.ReadAllText(output));
+        Assert.Equal("user <*> login", json.RootElement.GetProperty("templates")[0].GetProperty("pattern").GetString());
     }
 
     [Fact]

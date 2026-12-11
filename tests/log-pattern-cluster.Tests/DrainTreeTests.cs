@@ -91,6 +91,45 @@ public class DrainTreeTests
     }
 
     [Fact]
+    public void Add_TreatsNbspAndCrAsSeparators()
+    {
+        var tree = new DrainTree();
+        var pattern = tree.Add("a b\rc\vd\fe f");
+
+        Assert.Equal("a b c d e f", pattern);
+    }
+
+    [Fact]
+    public void Add_ExtraDelimitersSplitKeyValues()
+    {
+        var tree = new DrainTree(new DrainOptions { Depth = 3, SimilarityThreshold = 0.4, ExtraDelimiters = "=" });
+        tree.Add("user=alice login");
+        tree.Add("user=bob login");
+        var pattern = tree.Add("user=carol login");
+
+        Assert.Equal("user <*> login", pattern);
+        Assert.Equal(1, tree.ClusterCount);
+    }
+
+    [Fact]
+    public void Add_DefaultDelimitersKeepEqualsInToken()
+    {
+        var tree = new DrainTree();
+        tree.Add("user=alice login");
+        var pattern = tree.Add("user=bob login");
+
+        Assert.Equal("user=alice login", tree.GetTemplates()[0].Pattern);
+        Assert.Equal("user=bob login", pattern);
+        Assert.Equal(2, tree.ClusterCount);
+    }
+
+    [Fact]
+    public void Constructor_RejectsNullExtraDelimiters()
+    {
+        Assert.Throws<ArgumentNullException>(() => new DrainTree(new DrainOptions { ExtraDelimiters = null! }));
+    }
+
+    [Fact]
     public void Template_IdIsStableAndPatternSpecific()
     {
         Assert.Equal(Template.IdFor("a <*> b"), Template.IdFor("a <*> b"));

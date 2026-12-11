@@ -21,6 +21,7 @@ public sealed class Commands(TextWriter stdout, TextWriter stderr)
           --sim <0..1>                      similarity threshold (default 0.4)
           --max-children <n>                max children per tree node (default 100)
           --samples <n>                     raw samples kept per template (default 3)
+          --delimiters <chars>              extra token separators besides whitespace, e.g. "=,;" (default none)
 
         Snapshots ending in .db/.sqlite are SQLite stores; append #name to pick a run
         (mine defaults the run name to the input file name, diff defaults to the latest run).
@@ -150,6 +151,7 @@ public sealed class Commands(TextWriter stdout, TextWriter stderr)
             SimilarityThreshold = cli.GetDouble("--sim", 0.4),
             MaxChildren = cli.GetInt("--max-children", 100),
             MaxSamples = cli.GetInt("--samples", 3),
+            ExtraDelimiters = cli.GetString("--delimiters", "")!,
         };
 
         LogFormat format;
