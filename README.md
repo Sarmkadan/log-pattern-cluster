@@ -64,7 +64,7 @@ journalctl -u api -o export --since -1h | logclust mine - -f journal -o now.json
 
 Use `--min-count` to ignore rare templates. Tuning: `--depth` (default 4), `--sim` (0.4), `--max-children` (100), `--samples` (3).
 
-Exit codes: `0` success, `1` I/O or data error, `2` usage error.
+Exit codes: `0` success, `1` I/O or data error, `2` usage error, `130` cancelled.
 
 ## Build and test
 

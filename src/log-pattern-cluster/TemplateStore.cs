@@ -24,29 +24,41 @@ public sealed class TemplateStore : IDisposable
         ArgumentNullException.ThrowIfNull(connection);
         _connection = connection;
         _ownsConnection = ownsConnection;
-        if (_connection.State != System.Data.ConnectionState.Open)
+        try
         {
-            _connection.Open();
-        }
+            if (_connection.State != System.Data.ConnectionState.Open)
+            {
+                _connection.Open();
+            }
 
-        Execute("""
-            PRAGMA foreign_keys = ON;
-            CREATE TABLE IF NOT EXISTS runs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL UNIQUE,
-                source TEXT NOT NULL,
-                created_utc TEXT NOT NULL,
-                total_lines INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS templates (
-                run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-                template_id TEXT NOT NULL,
-                pattern TEXT NOT NULL,
-                count INTEGER NOT NULL,
-                samples TEXT NOT NULL,
-                PRIMARY KEY (run_id, template_id)
-            );
-            """);
+            Execute("""
+                PRAGMA foreign_keys = ON;
+                CREATE TABLE IF NOT EXISTS runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    source TEXT NOT NULL,
+                    created_utc TEXT NOT NULL,
+                    total_lines INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS templates (
+                    run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                    template_id TEXT NOT NULL,
+                    pattern TEXT NOT NULL,
+                    count INTEGER NOT NULL,
+                    samples TEXT NOT NULL,
+                    PRIMARY KEY (run_id, template_id)
+                );
+                """);
+        }
+        catch
+        {
+            if (ownsConnection)
+            {
+                connection.Dispose();
+            }
+
+            throw;
+        }
     }
 
     /// <summary>Saves a snapshot under <paramref name="runName"/>, replacing an existing run with the same name.</summary>

@@ -53,8 +53,14 @@ public sealed class Commands(TextWriter stdout, TextWriter stderr)
             await stderr.WriteLineAsync(ex.Message).ConfigureAwait(false);
             return 2;
         }
+        catch (OperationCanceledException)
+        {
+            await stderr.WriteLineAsync("cancelled").ConfigureAwait(false);
+            return 130;
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or KeyNotFoundException
-            or InvalidDataException or System.Text.Json.JsonException or ArgumentException)
+            or InvalidDataException or System.Text.Json.JsonException or ArgumentException
+            or Microsoft.Data.Sqlite.SqliteException or FormatException)
         {
             await stderr.WriteLineAsync("error: " + ex.Message).ConfigureAwait(false);
             return 1;
