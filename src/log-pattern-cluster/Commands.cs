@@ -24,6 +24,8 @@ public sealed class Commands(TextWriter stdout, TextWriter stderr)
 
         Snapshots ending in .db/.sqlite are SQLite stores; append #name to pick a run
         (mine defaults the run name to the input file name, diff defaults to the latest run).
+
+        Use -- to end options (for file names starting with '-').
         """;
 
     /// <summary>Runs the CLI and returns the process exit code.</summary>

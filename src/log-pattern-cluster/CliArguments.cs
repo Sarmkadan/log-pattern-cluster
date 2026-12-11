@@ -49,6 +49,12 @@ public sealed class CliArguments
         for (var i = 1; i < args.Count; i++)
         {
             var arg = args[i];
+            if (arg == "--")
+            {
+                positionals.AddRange(args.Skip(i + 1));
+                break;
+            }
+
             if (arg.Length > 1 && arg[0] == '-' && !IsNumber(arg))
             {
                 var name = arg;
@@ -75,6 +81,11 @@ public sealed class CliArguments
                     }
 
                     value = args[++i];
+                }
+
+                if (options.ContainsKey(name))
+                {
+                    throw new UsageException($"Option {name} was given more than once.");
                 }
 
                 options[name] = value;
