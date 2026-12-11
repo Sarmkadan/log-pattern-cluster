@@ -146,7 +146,8 @@ public sealed class LogReader
                 if (reader.Remaining > _maxLineBytes)
                 {
                     // Overlong line without newline yet: emit the truncated prefix and skip to the next newline later.
-                    var prefix = buffer.Slice(reader.Position, _maxLineBytes);
+                    var rest = buffer.Slice(reader.Position);
+                    var prefix = rest.Slice(0, CutPoint(rest, _maxLineBytes));
                     HandleLine(prefix, output, journal);
                     journal.SkipUntilNewline = true;
                     return buffer.End;
@@ -209,7 +210,43 @@ public sealed class LogReader
     }
 
     private ReadOnlySequence<byte> Truncate(ReadOnlySequence<byte> data) =>
-        data.Length > _maxLineBytes ? data.Slice(0, _maxLineBytes) : data;
+        data.Length > _maxLineBytes ? data.Slice(0, CutPoint(data, _maxLineBytes)) : data;
+
+    /// <summary>
+    /// Returns the largest length not above <paramref name="max"/> that does not end inside a UTF-8 sequence,
+    /// or <c>data.Length</c> when the data is already no longer than <paramref name="max"/>.
+    /// Malformed bytes are left as they are.
+    /// </summary>
+    private static int CutPoint(ReadOnlySequence<byte> data, int max)
+    {
+        if (data.Length <= max)
+        {
+            return (int)data.Length;
+        }
+
+        // Window of up to three bytes before max plus the byte at max, the first byte that would be excluded.
+        var from = Math.Max(0, max - 3);
+        Span<byte> window = stackalloc byte[4];
+        window = window[..(max + 1 - from)];
+        data.Slice(from, window.Length).CopyTo(window);
+        if ((window[^1] & 0xC0) != 0x80)
+        {
+            return max;
+        }
+
+        for (var k = window.Length - 2; k >= 0; k--)
+        {
+            if ((window[k] & 0xC0) == 0x80)
+            {
+                continue;
+            }
+
+            // A lead byte starts a sequence that continues past max, so the cut moves before it.
+            return (window[k] & 0xC0) == 0xC0 ? from + k : max;
+        }
+
+        return max;
+    }
 
     private static bool IsBinaryFieldHeader(ReadOnlySequence<byte> line) =>
         !line.IsEmpty && line.PositionOf((byte)'=') is null;

@@ -52,6 +52,62 @@ public class LogReaderTests
     }
 
     [Fact]
+    public async Task Plain_TruncatedAsciiLengthUnchanged()
+    {
+        var line = new string('x', 100) + "\n";
+        var lines = await ReadAll(new LogReader(maxLineBytes: 16), Utf8(line));
+        Assert.Equal(16, Assert.Single(lines).Length);
+
+        var streamed = await ReadAllInChunks(new LogReader(maxLineBytes: 16), Utf8(line), chunk: 5);
+        Assert.Equal(16, Assert.Single(streamed).Length);
+    }
+
+    public static TheoryData<int, string> MultiByteTruncationCases()
+    {
+        var data = new TheoryData<int, string>();
+        foreach (var max in Enumerable.Range(16, 9))
+        {
+            data.Add(max, "é");
+            data.Add(max, "\U0001F600");
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(MultiByteTruncationCases))]
+    public async Task Plain_TruncationNeverSplitsMultiByteCharacters(int maxLineBytes, string unit)
+    {
+        var original = string.Concat(Enumerable.Repeat(unit, 20));
+        var bytes = Utf8(original + "\n");
+
+        var lines = await ReadAll(new LogReader(maxLineBytes: maxLineBytes), bytes);
+        AssertCleanPrefix(Assert.Single(lines), original, maxLineBytes);
+
+        var streamed = await ReadAllInChunks(new LogReader(maxLineBytes: maxLineBytes), bytes, chunk: 5);
+        AssertCleanPrefix(Assert.Single(streamed), original, maxLineBytes);
+    }
+
+    private static void AssertCleanPrefix(string message, string original, int maxLineBytes)
+    {
+        Assert.DoesNotContain("�", message);
+        Assert.StartsWith(message, original, StringComparison.Ordinal);
+        Assert.True(Utf8(message).Length <= maxLineBytes);
+    }
+
+    private static async Task<List<string>> ReadAllInChunks(LogReader reader, byte[] data, int chunk)
+    {
+        using var stream = new ChunkedStream(data, maxChunk: chunk);
+        var result = new List<string>();
+        await foreach (var message in reader.ReadAsync(stream))
+        {
+            result.Add(message);
+        }
+
+        return result;
+    }
+
+    [Fact]
     public async Task Json_ExtractsConfiguredAndNestedFields()
     {
         var data = Utf8("{\"msg\":\"hello\",\"level\":\"info\"}\n{\"log\":{\"text\":\"nested\"}}\n");
