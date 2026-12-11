@@ -71,6 +71,28 @@ public sealed class Commands(TextWriter stdout, TextWriter stderr)
     {
         var input = cli.Require(0, "input log file");
         var output = cli.GetString("--output") ?? throw new UsageException("mine requires -o <file>.");
+        var (outPath, _) = SnapshotFile.Split(output);
+        var fullOut = Path.GetFullPath(outPath);
+        if (input != "-")
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (string.Equals(Path.GetFullPath(input), fullOut, comparison))
+            {
+                throw new UsageException("Output must not be the input file.");
+            }
+        }
+
+        var dir = Path.GetDirectoryName(fullOut);
+        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+        {
+            throw new UsageException($"Output directory '{dir}' does not exist.");
+        }
+
+        if (Directory.Exists(fullOut))
+        {
+            throw new UsageException($"Output '{outPath}' is a directory.");
+        }
+
         var snapshot = await MineInputAsync(cli, input, cancellationToken).ConfigureAwait(false);
         cli.EnsureNoUnknownOptions();
         var runName = input == "-" ? "stdin" : Path.GetFileName(input);
