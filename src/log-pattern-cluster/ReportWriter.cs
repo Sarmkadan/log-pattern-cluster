@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Vladyslav Zaiets. Licensed under the MIT License.
 
 using System.Globalization;
+using System.Text;
 
 namespace LogPatternCluster;
 
@@ -17,7 +18,7 @@ public static class ReportWriter
         var total = Math.Max(1, snapshot.TotalLines);
         foreach (var t in snapshot.Templates.Take(top))
         {
-            output.WriteLine(Invariant($"{t.Count,10} {100.0 * t.Count / total,6:F2}%  {t.Id,-12}  {t.Pattern}"));
+            output.WriteLine(Invariant($"{t.Count,10} {100.0 * t.Count / total,6:F2}%  {t.Id,-12}  {Printable(t.Pattern, 500)}"));
         }
     }
 
@@ -52,13 +53,96 @@ public static class ReportWriter
         output.WriteLine(Invariant($"{title} ({changes.Count})"));
         foreach (var change in changes)
         {
-            output.WriteLine(format(change));
+            output.WriteLine(Printable(format(change), 600));
             if (change.Template.Samples.Count > 0)
             {
-                output.WriteLine($"            e.g. {change.Template.Samples[0]}");
+                output.WriteLine($"            e.g. {Printable(change.Template.Samples[0], 240)}");
             }
         }
     }
+
+    /// <summary>
+    /// Makes log-derived text safe to print on a terminal. Control characters (ESC, CR, LF, DEL, C1) and
+    /// U+2028/U+2029 become <c>\xNN</c> or <c>\uNNNN</c> escapes, a tab becomes one space, and output is cut
+    /// after <paramref name="maxChars"/> characters (never inside a surrogate pair) and followed by <c>...</c>.
+    /// Text that needs no change and fits is returned as the same instance.
+    /// </summary>
+    internal static string Printable(string value, int maxChars)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxChars);
+
+        if (value.Length <= maxChars && !NeedsEscape(value))
+        {
+            return value;
+        }
+
+        var builder = new StringBuilder(Math.Min(value.Length, maxChars) + 3);
+        var truncated = false;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (char.IsHighSurrogate(c) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+            {
+                if (builder.Length + 2 > maxChars)
+                {
+                    truncated = true;
+                    break;
+                }
+
+                builder.Append(c).Append(value[i + 1]);
+                i++;
+                continue;
+            }
+
+            var escape = EscapeOf(c);
+            var width = escape?.Length ?? 1;
+            if (builder.Length + width > maxChars)
+            {
+                truncated = true;
+                break;
+            }
+
+            if (escape is null)
+            {
+                builder.Append(c);
+            }
+            else
+            {
+                builder.Append(escape);
+            }
+        }
+
+        if (truncated)
+        {
+            builder.Append("...");
+        }
+
+        return builder.ToString();
+    }
+
+    private static bool NeedsEscape(string value)
+    {
+        foreach (var c in value)
+        {
+            if (c is '\t' or '\u2028' or '\u2029' || char.IsControl(c))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Returns the printable replacement for a character, or null when it is printed as is.</summary>
+    private static string? EscapeOf(char c) => c switch
+    {
+        '\t' => " ",
+        '\u2028' => @"\u2028",
+        '\u2029' => @"\u2029",
+        _ when char.IsControl(c) => $"\\x{(int)c:X2}",
+        _ => null,
+    };
 
     private static string Invariant(FormattableString value) => value.ToString(CultureInfo.InvariantCulture);
 }
