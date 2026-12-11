@@ -113,15 +113,15 @@ public sealed class Commands(TextWriter stdout, TextWriter stderr)
         return 0;
     }
 
-    private static async Task<TemplateSnapshot> MineInputAsync(CliArguments cli, string input, CancellationToken cancellationToken)
+    private async Task<TemplateSnapshot> MineInputAsync(CliArguments cli, string input, CancellationToken cancellationToken)
     {
         if (input != "-" && !File.Exists(input))
         {
             throw new UsageException($"Input '{input}' does not exist.");
         }
 
-        var format = LogFormatParser.Parse(cli.GetString("--format", "plain")!);
-        var reader = new LogReader(format, cli.GetString("--field", "message")!);
+        var formatName = cli.GetString("--format", "plain")!;
+        var field = cli.GetString("--field", "message")!;
         var options = new DrainOptions
         {
             Depth = cli.GetInt("--depth", 4),
@@ -129,8 +129,42 @@ public sealed class Commands(TextWriter stdout, TextWriter stderr)
             MaxChildren = cli.GetInt("--max-children", 100),
             MaxSamples = cli.GetInt("--samples", 3),
         };
+
+        LogFormat format;
+        try
+        {
+            format = LogFormatParser.Parse(formatName);
+        }
+        catch (ArgumentException)
+        {
+            throw new UsageException($"Unknown log format '{formatName}'. Use plain, json or journal.");
+        }
+
+        try
+        {
+            options.Validate();
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            throw new UsageException(ex.ParamName switch
+            {
+                nameof(DrainOptions.Depth) => "--depth must be at least 3.",
+                nameof(DrainOptions.SimilarityThreshold) => "--sim must be within 0..1.",
+                nameof(DrainOptions.MaxChildren) => "--max-children must be positive.",
+                nameof(DrainOptions.MaxSamples) => "--samples must not be negative.",
+                _ => ex.Message,
+            });
+        }
+
+        cli.EnsureNoUnknownOptions();
+        var reader = new LogReader(format, field);
         var miner = new TemplateMiner(options);
         await miner.MineAsync(reader.ReadFileAsync(input, cancellationToken), cancellationToken).ConfigureAwait(false);
+        if (reader.MalformedRecords > 0)
+        {
+            await stderr.WriteLineAsync($"warning: {reader.MalformedRecords} of {miner.TotalLines} JSON records were not valid JSON or had no '{field}' field; the raw line was used.").ConfigureAwait(false);
+        }
+
         return miner.Snapshot(input == "-" ? "stdin" : Path.GetFullPath(input));
     }
 }
