@@ -120,4 +120,39 @@ public sealed class CliTests : IDisposable
         Assert.Equal(-1, cli.GetInt("--min-count", 1));
         Assert.Equal(["a", "b"], cli.Positionals);
     }
+
+    [Theory]
+    [InlineData("mine", "a.log", "-o", "-f", "json")]
+    [InlineData("top", "a.log", "-n", "--format", "json")]
+    public void Parse_RejectsOptionAsValue(params string[] args)
+    {
+        var ex = Assert.Throws<UsageException>(() => CliArguments.Parse(args));
+        Assert.Contains("requires a value", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Mine_OptionAsValue_ReturnsExitCode2()
+    {
+        var (code, _, err) = await Run("mine", WriteLog("a.log", ["x"]), "-o", "-f", "json");
+        Assert.Equal(2, code);
+        Assert.Contains("requires a value", err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Parse_AcceptsDashAndNegativeNumberAsValue()
+    {
+        var mine = CliArguments.Parse(["mine", "-", "-o", "-"]);
+        Assert.Equal("-", mine.GetString("--output"));
+        Assert.Equal(["-"], mine.Positionals);
+
+        var top = CliArguments.Parse(["top", "a.log", "--depth", "-1"]);
+        Assert.Equal(-1, top.GetInt("--depth", 0));
+    }
+
+    [Fact]
+    public void Parse_EqualsFormAllowsDashValue()
+    {
+        var cli = CliArguments.Parse(["top", "a.log", "--field=-x"]);
+        Assert.Equal("-x", cli.GetString("--field"));
+    }
 }

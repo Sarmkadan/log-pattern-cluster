@@ -81,6 +81,12 @@ public sealed class CliArguments
                         throw new UsageException($"Option {name} requires a value.");
                     }
 
+                    var next = args[i + 1];
+                    if (next.Length > 1 && next[0] == '-' && !IsNumber(next))
+                    {
+                        throw new UsageException($"Option {name} requires a value, got option '{next}'.");
+                    }
+
                     value = args[++i];
                 }
 
