@@ -25,13 +25,14 @@ public sealed partial class Masker
     /// <summary>Placeholder for numbers.</summary>
     public const string Number = "<NUM>";
 
-    private readonly IReadOnlyList<(Regex Pattern, string Replacement)> _extra;
+    private readonly List<(Regex Pattern, string Replacement, string Source)> _extra;
 
     /// <summary>Creates a masker with optional additional user rules applied after the built-in ones.</summary>
+    /// <exception cref="ArgumentException">A rule pattern is not a valid regex, or a replacement references a group the pattern does not define.</exception>
     public Masker(IEnumerable<(string Pattern, string Replacement)>? extraRules = null)
     {
         _extra = (extraRules ?? [])
-            .Select(r => (new Regex(r.Pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)), r.Replacement))
+            .Select((r, i) => CompileRule(r.Pattern, r.Replacement, i + 1))
             .ToList();
     }
 
@@ -64,12 +65,48 @@ public sealed partial class Masker
             return m.Groups["unit"].Success ? Number + m.Groups["unit"].Value : Number;
         });
 
-        foreach (var (pattern, replacement) in _extra)
+        for (var i = 0; i < _extra.Count; i++)
         {
-            masked = pattern.Replace(masked, replacement);
+            var (pattern, replacement, source) = _extra[i];
+            try
+            {
+                masked = pattern.Replace(masked, replacement);
+            }
+            catch (RegexMatchTimeoutException ex)
+            {
+                throw new InvalidDataException(
+                    $"Masking rule #{i + 1} '{source}' timed out on a message of {message.Length} characters.", ex);
+            }
         }
 
         return masked;
+    }
+
+    private static (Regex Pattern, string Replacement, string Source) CompileRule(string pattern, string replacement, int index)
+    {
+        var regex = new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        var numbers = regex.GetGroupNumbers();
+        var names = regex.GetGroupNames();
+        foreach (Match reference in ReplacementReference().Matches(replacement))
+        {
+            if (reference.Groups[1].Success)
+            {
+                continue;
+            }
+
+            var defined = reference.Groups[2].Success
+                ? numbers.Contains(int.Parse(reference.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture))
+                : int.TryParse(reference.Groups[3].Value, out var number)
+                    ? numbers.Contains(number)
+                    : names.Contains(reference.Groups[3].Value);
+            if (!defined)
+            {
+                throw new ArgumentException(
+                    $"Masking rule #{index} '{pattern}' has replacement '{replacement}' that references '{reference.Value}', which the pattern does not define.");
+            }
+        }
+
+        return (regex, replacement, pattern);
     }
 
     // Order matters: earlier alternatives win, so timestamps and GUIDs are recognised before their digits are.
@@ -88,4 +125,8 @@ public sealed partial class Masker
         + @"|(?<num>(?<![\w.])[-+]?\d+(?:\.\d+)?(?<unit>ns|us|ms|s|m|h|d|B|KB|MB|GB|TB)?(?!\w|\.\d))",
         RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex Combined();
+
+    // Replacement references: "$$" is a literal dollar, "$<digit>" and "${name}" name a group.
+    [GeneratedRegex(@"\$(?:(\$)|([0-9])|\{(\w+)\})")]
+    private static partial Regex ReplacementReference();
 }

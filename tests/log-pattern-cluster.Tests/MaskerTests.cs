@@ -83,4 +83,35 @@ public class MaskerTests
         var masker = new Masker([(@"user=\w+", "user=<USER>")]);
         Assert.Equal("user=<USER> took <NUM> ms", masker.Mask("user=alice took 12 ms"));
     }
+
+    [Fact]
+    public void Mask_CatastrophicExtraRuleThrowsInvalidData()
+    {
+        var masker = new Masker([(@"(a+)+$", "X")]);
+        var input = new string('a', 40) + "!";
+
+        var stopwatch = Stopwatch.StartNew();
+        var ex = Assert.Throws<InvalidDataException>(() => masker.Mask(input));
+        stopwatch.Stop();
+
+        Assert.Contains("#1", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("(a+)+$", ex.Message, StringComparison.Ordinal);
+        Assert.IsType<System.Text.RegularExpressions.RegexMatchTimeoutException>(ex.InnerException);
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5),
+            $"Timed-out rule took {stopwatch.Elapsed} to fail, expected under 5 s.");
+    }
+
+    [Fact]
+    public void Ctor_RejectsReplacementWithUnknownGroup()
+    {
+        var ex = Assert.Throws<ArgumentException>(() => new Masker([(@"(\d+)", "$2")]));
+        Assert.Contains("#1", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Mask_ValidGroupReferencesStillWork()
+    {
+        var masker = new Masker([(@"user=(\w+)", "user=<U:$1>")]);
+        Assert.Equal("user=<U:alice> ok", masker.Mask("user=alice ok"));
+    }
 }
