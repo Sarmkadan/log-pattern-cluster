@@ -180,4 +180,64 @@ public class TemplateDiffTests
         Assert.Equal("cache miss for key <*> on shard <HEX>", spike.Template.Pattern);
         Assert.Equal(3, spike.BeforeCount);
     }
+
+    [Fact]
+    public void Compute_VanishedTiesAreOrderedByPattern()
+    {
+        var forward = Snap(100, ("B", 5), ("A", 5));
+        var reversed = Snap(100, ("A", 5), ("B", 5));
+        var mixedCase = Snap(100, ("delta", 5), ("Zulu", 5), ("beta", 5), ("Alpha", 5));
+        var mixedCaseReversed = Snap(100, ("Alpha", 5), ("beta", 5), ("Zulu", 5), ("delta", 5));
+        var empty = Snap(100);
+
+        var fromForward = TemplateDiff.Compute(forward, empty).Vanished.Select(c => c.Template.Pattern).ToList();
+        var fromReversed = TemplateDiff.Compute(reversed, empty).Vanished.Select(c => c.Template.Pattern).ToList();
+        Assert.Equal(fromForward, fromReversed);
+        Assert.Equal(new List<string> { "A", "B" }, fromForward);
+
+        var mixedForward = TemplateDiff.Compute(mixedCase, empty).Vanished.Select(c => c.Template.Pattern).ToList();
+        var mixedBackward = TemplateDiff.Compute(mixedCaseReversed, empty).Vanished.Select(c => c.Template.Pattern).ToList();
+        Assert.Equal(mixedForward, mixedBackward);
+        Assert.Equal(mixedForward.Order(StringComparer.Ordinal), mixedForward);
+    }
+
+    [Fact]
+    public void Compute_ResultIsIndependentOfInputOrder()
+    {
+        var rng = new Random(42);
+        var items = Enumerable.Range(0, 50)
+            .Select(i => ($"event kind{i:D2} occurred", (long)rng.Next(0, 20), (long)rng.Next(0, 20)))
+            .ToList();
+
+        var before = items.Where(t => t.Item2 > 0).Select(t => (t.Item1, t.Item2)).ToList();
+        var after = items.Where(t => t.Item3 > 0).Select(t => (t.Item1, t.Item3)).ToList();
+        var beforeTotal = before.Sum(t => t.Item2);
+        var afterTotal = after.Sum(t => t.Item2);
+
+        var baseline = Describe(TemplateDiff.Compute(Snap(beforeTotal, before.ToArray()), Snap(afterTotal, after.ToArray())));
+        Assert.NotEmpty(baseline);
+
+        for (var permutation = 0; permutation < 5; permutation++)
+        {
+            Shuffle(before, rng);
+            Shuffle(after, rng);
+
+            var report = TemplateDiff.Compute(Snap(beforeTotal, before.ToArray()), Snap(afterTotal, after.ToArray()));
+            Assert.Equal(baseline, Describe(report));
+        }
+    }
+
+    private static List<string> Describe(TemplateDiffReport report) =>
+        report.New.Concat(report.Vanished).Concat(report.Spiking)
+            .Select(c => $"{c.Kind}|{c.Template.Pattern}|{c.BeforeCount}|{c.AfterCount}")
+            .ToList();
+
+    private static void Shuffle<T>(List<T> list, Random rng)
+    {
+        for (var i = list.Count - 1; i > 0; i--)
+        {
+            var j = rng.Next(i + 1);
+            (list[i], list[j]) = (list[j], list[i]);
+        }
+    }
 }
