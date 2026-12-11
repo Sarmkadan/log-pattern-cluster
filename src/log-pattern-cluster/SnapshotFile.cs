@@ -22,8 +22,7 @@ public static class SnapshotFile
     public static bool IsDatabase(string location)
     {
         var (path, _) = Split(location);
-        var ext = Path.GetExtension(path).ToUpperInvariant();
-        return ext is ".DB" or ".SQLITE" or ".SQLITE3";
+        return HasDatabaseExtension(path);
     }
 
     /// <summary>Writes a snapshot. For databases, <paramref name="defaultRunName"/> is used when no <c>#run</c> suffix is given.</summary>
@@ -65,12 +64,27 @@ public static class SnapshotFile
     internal static (string Path, string? Run) Split(string location)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(location);
-        var hash = location.LastIndexOf('#');
-        if (hash > 0 && hash < location.Length - 1)
+        for (var hash = location.IndexOf('#'); hash >= 0; hash = location.IndexOf('#', hash + 1))
         {
+            if (!HasDatabaseExtension(location[..hash]))
+            {
+                continue;
+            }
+
+            if (hash == location.Length - 1)
+            {
+                throw new ArgumentException($"Run name after '#' is empty in '{location}'.", nameof(location));
+            }
+
             return (location[..hash], location[(hash + 1)..]);
         }
 
         return (location, null);
+    }
+
+    private static bool HasDatabaseExtension(string path)
+    {
+        var ext = Path.GetExtension(path).ToUpperInvariant();
+        return ext is ".DB" or ".SQLITE" or ".SQLITE3";
     }
 }
