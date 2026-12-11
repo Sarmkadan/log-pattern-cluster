@@ -21,6 +21,7 @@ public sealed class CliArguments
 
     private readonly Dictionary<string, string> _options;
     private readonly HashSet<string> _used = new(StringComparer.Ordinal);
+    private int _maxRequired = -1;
 
     private CliArguments(string command, List<string> positionals, Dictionary<string, string> options)
     {
@@ -137,7 +138,7 @@ public sealed class CliArguments
             : throw new UsageException($"Option {name} expects an integer, got '{raw}'.");
     }
 
-    /// <summary>Fails if any option was supplied that no command consumed.</summary>
+    /// <summary>Fails if any option was supplied that no command consumed. It also rejects positional arguments beyond the highest index passed to <see cref="Require"/>.</summary>
     public void EnsureNoUnknownOptions()
     {
         var unknown = _options.Keys.Where(k => k != "--help" && !_used.Contains(k)).ToList();
@@ -145,11 +146,19 @@ public sealed class CliArguments
         {
             throw new UsageException($"Unknown option(s) for '{Command}': {string.Join(", ", unknown)}.");
         }
+
+        if (Positionals.Count > _maxRequired + 1)
+        {
+            throw new UsageException($"Unexpected argument '{Positionals[_maxRequired + 1]}' for '{Command}'.");
+        }
     }
 
     /// <summary>Returns the positional at <paramref name="index"/> or throws a usage error.</summary>
-    public string Require(int index, string what) =>
-        index < Positionals.Count ? Positionals[index] : throw new UsageException($"Missing {what}.");
+    public string Require(int index, string what)
+    {
+        _maxRequired = Math.Max(_maxRequired, index);
+        return index < Positionals.Count ? Positionals[index] : throw new UsageException($"Missing {what}.");
+    }
 
     private static bool IsNumber(string arg) =>
         double.TryParse(arg, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
