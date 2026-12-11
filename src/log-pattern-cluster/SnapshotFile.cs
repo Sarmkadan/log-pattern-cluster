@@ -37,8 +37,35 @@ public static class SnapshotFile
             return;
         }
 
-        using var stream = File.Create(path);
-        JsonSerializer.Serialize(stream, snapshot, Json);
+        var full = Path.GetFullPath(path);
+        var tmp = full + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, snapshot, Json);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(tmp, full, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                File.Delete(tmp);
+            }
+            catch (IOException)
+            {
+                // Best effort: the original failure is what the caller needs to see.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Best effort: the original failure is what the caller needs to see.
+            }
+
+            throw;
+        }
     }
 
     /// <summary>Reads a snapshot; for databases without a <c>#run</c> suffix the latest run is loaded.</summary>
