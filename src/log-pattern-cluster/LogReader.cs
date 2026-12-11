@@ -20,6 +20,7 @@ public sealed class LogReader
     private readonly LogFormat _format;
     private readonly string[] _jsonPath;
     private readonly int _maxLineBytes;
+    private string? _literalKey;
 
     /// <summary>Creates a reader.</summary>
     /// <param name="format">Input format.</param>
@@ -220,12 +221,20 @@ public sealed class LogReader
             var reader = new Utf8JsonReader(line);
             using var doc = JsonDocument.ParseValue(ref reader);
             var element = doc.RootElement;
-            foreach (var part in _jsonPath)
+            _literalKey ??= string.Join('.', _jsonPath);
+            if (_jsonPath.Length > 1 && element.ValueKind == JsonValueKind.Object && element.TryGetProperty(_literalKey, out var literal))
             {
-                if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(part, out element))
+                element = literal;
+            }
+            else
+            {
+                foreach (var part in _jsonPath)
                 {
-                    MalformedRecords++;
-                    return Decode(line);
+                    if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(part, out element))
+                    {
+                        MalformedRecords++;
+                        return Decode(line);
+                    }
                 }
             }
 
@@ -233,6 +242,12 @@ public sealed class LogReader
         }
         catch (JsonException)
         {
+            MalformedRecords++;
+            return Decode(line);
+        }
+        catch (InvalidOperationException)
+        {
+            // GetString() throws for a string with an unpaired UTF-16 surrogate escape (e.g. "\ud800").
             MalformedRecords++;
             return Decode(line);
         }

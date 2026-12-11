@@ -15,7 +15,7 @@ and compares the template mix of two snapshots, normalised by total volume, so y
 
 ## Features (v0.1)
 
-- Input: plain text, JSON lines (configurable message field, dotted paths like `log.msg`), `journalctl -o export` (including binary fields).
+- Input: plain text, JSON lines (configurable message field, dotted paths like `log.msg`; a literal dotted key such as `error.message` is preferred over the nested path when present), `journalctl -o export` (including binary fields).
 - Streaming via `System.IO.Pipelines`; memory is bounded by the number of templates, not the file size. Overlong lines are truncated.
 - Masking of timestamps, GUIDs, IPv4/IPv6, hex values and numbers before clustering.
 - Fixed-depth Drain parse tree with configurable depth, similarity threshold and fan-out.
