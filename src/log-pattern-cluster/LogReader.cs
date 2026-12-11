@@ -45,12 +45,25 @@ public sealed class LogReader
         var pipe = PipeReader.Create(stream, new StreamPipeReaderOptions(bufferSize: 64 * 1024, leaveOpen: true));
         var batch = new List<string>();
         var journal = new JournalState();
+        var startChecked = false;
         try
         {
             while (true)
             {
                 var result = await pipe.ReadAsync(cancellationToken).ConfigureAwait(false);
                 var buffer = result.Buffer;
+                if (!startChecked)
+                {
+                    if (buffer.Length < 3 && !result.IsCompleted)
+                    {
+                        pipe.AdvanceTo(buffer.Start, buffer.End);
+                        continue;
+                    }
+
+                    CheckByteOrderMark(ref buffer);
+                    startChecked = true;
+                }
+
                 var consumed = Parse(ref buffer, result.IsCompleted, batch, journal);
                 pipe.AdvanceTo(consumed, buffer.End);
 
@@ -254,6 +267,24 @@ public sealed class LogReader
     }
 
     private static string Decode(ReadOnlySequence<byte> bytes) => Encoding.UTF8.GetString(bytes);
+
+    private static void CheckByteOrderMark(ref ReadOnlySequence<byte> buffer)
+    {
+        Span<byte> head = stackalloc byte[3];
+        var prefix = buffer.Slice(0, Math.Min(3, buffer.Length));
+        prefix.CopyTo(head);
+        head = head[..(int)prefix.Length];
+
+        if (head.Length >= 2 && ((head[0] == 0xFF && head[1] == 0xFE) || (head[0] == 0xFE && head[1] == 0xFF)))
+        {
+            throw new InvalidDataException("Input looks like UTF-16 text; logclust expects UTF-8. Convert it first, for example: iconv -f UTF-16 -t UTF-8 in.log > out.log");
+        }
+
+        if (head.Length == 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF)
+        {
+            buffer = buffer.Slice(3);
+        }
+    }
 
     private sealed class JournalState
     {
