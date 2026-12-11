@@ -110,6 +110,18 @@ public sealed class LogReader
         var reader = new SequenceReader<byte>(buffer);
         while (true)
         {
+            if (journal.SkipBytes > 0)
+            {
+                // Discarding the body of a binary field; it may span several buffers.
+                var skip = Math.Min(journal.SkipBytes, reader.Remaining);
+                reader.Advance(skip);
+                journal.SkipBytes -= skip;
+                if (journal.SkipBytes > 0)
+                {
+                    return buffer.End;
+                }
+            }
+
             var lineStart = reader.Position;
             if (!reader.TryReadTo(out ReadOnlySequence<byte> line, (byte)'\n'))
             {
@@ -151,7 +163,7 @@ public sealed class LogReader
 
             if (_format == LogFormat.Journal && IsBinaryFieldHeader(line))
             {
-                if (!reader.TryReadLittleEndian(out long size) || size < 0 || reader.Remaining < size + 1)
+                if (!reader.TryReadLittleEndian(out long size))
                 {
                     if (completed)
                     {
@@ -161,14 +173,34 @@ public sealed class LogReader
                     return lineStart;
                 }
 
-                var name = Decode(line);
-                var data = buffer.Slice(reader.Position, size);
-                reader.Advance(size + 1);
-                if (name == JournalMessageField)
+                if (size < 0 || size == long.MaxValue)
                 {
-                    journal.Message = Decode(Truncate(data));
+                    // Corrupt size: the stream is out of sync, so discard the rest of it.
+                    journal.SkipBytes = long.MaxValue;
+                    continue;
                 }
 
+                var name = Decode(line);
+                if (name != JournalMessageField || size > _maxLineBytes)
+                {
+                    // Only MESSAGE is used; any other or oversized field is skipped without buffering it.
+                    journal.SkipBytes = size + 1;
+                    continue;
+                }
+
+                if (reader.Remaining < size + 1)
+                {
+                    if (completed)
+                    {
+                        return buffer.End;
+                    }
+
+                    return lineStart;
+                }
+
+                var data = buffer.Slice(reader.Position, size);
+                reader.Advance(size + 1);
+                journal.Message = Decode(data);
                 continue;
             }
 
@@ -291,5 +323,8 @@ public sealed class LogReader
         public string? Message { get; set; }
 
         public bool SkipUntilNewline { get; set; }
+
+        /// <summary>Bytes still to discard (binary field body plus its trailing newline) before parsing resumes.</summary>
+        public long SkipBytes { get; set; }
     }
 }

@@ -91,6 +91,91 @@ public class LogReaderTests
         Assert.Equal(["x"], lines);
     }
 
+    [Fact]
+    public async Task Journal_HugeNonMessageBinaryFieldIsSkippedAcrossBuffers()
+    {
+        // Newlines and '=' inside the body must not be parsed as journal fields.
+        var pattern = Utf8("line=\n");
+        var body = new byte[3 * 1024 * 1024];
+        for (var i = 0; i < body.Length; i++)
+        {
+            body[i] = pattern[i % pattern.Length];
+        }
+
+        using var ms = new MemoryStream();
+        ms.Write(Utf8("MESSAGE=a\n\n__CURSOR=s=2\nCOREDUMP\n"));
+        ms.Write(BitConverter.GetBytes((long)body.Length));
+        ms.Write(body);
+        ms.Write(Utf8("\nMESSAGE=b\n\n"));
+
+        using var stream = new ChunkedStream(ms.ToArray(), maxChunk: 1000);
+        var lines = new List<string>();
+        await foreach (var message in new LogReader(LogFormat.Journal).ReadAsync(stream))
+        {
+            lines.Add(message);
+        }
+
+        Assert.Equal(["a", "b"], lines);
+    }
+
+    [Fact]
+    public async Task Journal_OversizedMessageBinaryFieldIsDroppedNotBuffered()
+    {
+        using var ms = new MemoryStream();
+        ms.Write(Utf8("__CURSOR=s=1\nMESSAGE\n"));
+        ms.Write(BitConverter.GetBytes(100L * 1024 * 1024));
+        ms.Write(new byte[2 * 1024 * 1024]);
+
+        var lines = await ReadAll(new LogReader(LogFormat.Journal), ms.ToArray());
+        Assert.Empty(lines);
+    }
+
+    /// <summary>Returns at most <c>maxChunk</c> bytes per read, so buffer boundaries fall at arbitrary offsets.</summary>
+    private sealed class ChunkedStream(byte[] data, int maxChunk) : Stream
+    {
+        private readonly MemoryStream _inner = new(data, writable: false);
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            _inner.Read(buffer, offset, Math.Min(count, maxChunk));
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            _inner.ReadAsync(buffer[..Math.Min(buffer.Length, maxChunk)], cancellationToken);
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+    }
+
     [Theory]
     [InlineData("plain", LogFormat.Plain)]
     [InlineData("JSONL", LogFormat.JsonLines)]
