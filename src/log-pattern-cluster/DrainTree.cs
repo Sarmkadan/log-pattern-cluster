@@ -31,7 +31,14 @@ public sealed class DrainTree
     /// <summary>Total lines added.</summary>
     public long TotalLines { get; private set; }
 
-    /// <summary>Adds a pre-masked message; <paramref name="raw"/> is kept as a sample. Returns the current pattern of the matched cluster.</summary>
+    /// <summary>
+    /// Adds a pre-masked message; <paramref name="raw"/> is kept as a sample. Returns the current pattern of the matched cluster.
+    /// </summary>
+    /// <remarks>
+    /// An empty or whitespace-only <paramref name="masked"/> is not rejected. It has zero tokens, so it joins or
+    /// creates the zero-token cluster, whose pattern is the empty string. <c>TemplateMiner</c> drops blank raw
+    /// messages, but a masking rule that blanks a non-empty line still reaches this method.
+    /// </remarks>
     public string Add(string masked, string? raw = null)
     {
         ArgumentNullException.ThrowIfNull(masked);
