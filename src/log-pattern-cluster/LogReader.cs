@@ -162,7 +162,8 @@ public sealed class LogReader
                 continue;
             }
 
-            if (_format == LogFormat.Journal && IsBinaryFieldHeader(line))
+            var content = TrimCarriageReturn(line);
+            if (_format == LogFormat.Journal && IsBinaryFieldHeader(content))
             {
                 if (!reader.TryReadLittleEndian(out long size))
                 {
@@ -181,7 +182,7 @@ public sealed class LogReader
                     continue;
                 }
 
-                var name = Decode(line);
+                var name = Decode(content);
                 if (name != JournalMessageField || size > _maxLineBytes)
                 {
                     // Only MESSAGE is used; any other or oversized field is skipped without buffering it.
@@ -189,18 +190,15 @@ public sealed class LogReader
                     continue;
                 }
 
-                if (reader.Remaining < size + 1)
+                var terminated = reader.Remaining >= size + 1;
+                if (!terminated && (!completed || reader.Remaining < size))
                 {
-                    if (completed)
-                    {
-                        return buffer.End;
-                    }
-
-                    return lineStart;
+                    return completed ? buffer.End : lineStart;
                 }
 
+                // At EOF the trailing newline may be missing; a complete body is still the field value.
                 var data = buffer.Slice(reader.Position, size);
-                reader.Advance(size + 1);
+                reader.Advance(Math.Min(size + 1, reader.Remaining));
                 journal.Message = Decode(data);
                 continue;
             }
@@ -251,12 +249,12 @@ public sealed class LogReader
     private static bool IsBinaryFieldHeader(ReadOnlySequence<byte> line) =>
         !line.IsEmpty && line.PositionOf((byte)'=') is null;
 
+    private static ReadOnlySequence<byte> TrimCarriageReturn(ReadOnlySequence<byte> line) =>
+        !line.IsEmpty && line.Slice(line.Length - 1).FirstSpan[0] == (byte)'\r' ? line.Slice(0, line.Length - 1) : line;
+
     private void HandleLine(ReadOnlySequence<byte> line, List<string> output, JournalState journal)
     {
-        if (!line.IsEmpty && line.Slice(line.Length - 1).FirstSpan[0] == (byte)'\r')
-        {
-            line = line.Slice(0, line.Length - 1);
-        }
+        line = TrimCarriageReturn(line);
 
         switch (_format)
         {
